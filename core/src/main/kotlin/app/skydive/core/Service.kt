@@ -23,6 +23,19 @@ fun accountId(idToken: String?): String? = runCatching {
         .obj("https://api.openai.com/auth")?.str("chatgpt_account_id")
 }.getOrNull()
 
+/** The server's own explanation for a refusal, short enough to show on screen. */
+fun declineReason(body: String): String {
+    if (body.trimStart().startsWith("<")) return "A web protection page blocked the request before it reached Skydive."
+    val json = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+    val error = json?.obj("error")
+    val reason = listOfNotNull(
+        error?.str("code") ?: json?.str("code"),
+        error?.str("message") ?: json?.str("error") ?: json?.str("detail") ?: json?.obj("detail")?.str("message")
+            ?: json?.str("message"),
+    ).joinToString(": ").ifEmpty { body.trim() }
+    return if (reason.isEmpty()) "The server gave no reason." else "Server said: " + reason.take(300)
+}
+
 data class UsageWindow(val usedPercent: Double, val windowSeconds: Long, val resetAt: Long) {
     val label get() = if (windowSeconds == 604800L) "Weekly" else "${windowSeconds / 3600} hour"
 }

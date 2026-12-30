@@ -116,4 +116,12 @@ class CoreTest {
         val usage = parseUsage("""{"rate_limit":{"primary_window":{"used_percent":12,"limit_window_seconds":18000,"reset_at":1}}}""")
         assertEquals("5 hour", usage.single().label)
     }
+
+    @Test fun refusalsShowTheServersReason() {
+        assertEquals("Server said: no_access: Not enabled",
+            declineReason("""{"error":{"code":"no_access","message":"Not enabled"}}"""))
+        assertEquals("Server said: Forbidden", declineReason("""{"detail":"Forbidden"}"""))
+        assertTrue(declineReason("<html>challenge</html>").startsWith("A web protection page"))
+        assertEquals("The server gave no reason.", declineReason(""))
+    }
 }

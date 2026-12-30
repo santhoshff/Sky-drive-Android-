@@ -244,8 +244,7 @@ class Account private constructor(context: Context) {
         var response = request(SESSION_URL, headers(fresh(false)) + extra, body)
         if (response.status == 401) response = request(SESSION_URL, headers(fresh(true)) + extra, body)
         check(response.status == 200 || response.status == 201) {
-            "Skydive declined the session (HTTP ${response.status}). Check access and usage limits. " +
-                "The unofficial protocol may have changed."
+            "Skydive declined the session (HTTP ${response.status}). ${declineReason(response.body)}"
         }
         return Json.parseToJsonElement(response.body).jsonObject.obj("transport")?.str("sdp")
             ?: error("The service sent no answer.")

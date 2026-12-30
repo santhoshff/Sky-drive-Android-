@@ -1,8 +1,6 @@
 package app.skydive.android
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioFormat
@@ -28,10 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.skydive.core.UsageWindow
 import kotlinx.coroutines.*
 import kotlin.math.sqrt
 
@@ -43,9 +41,7 @@ class MainActivity : ComponentActivity() {
     private var consent by mutableStateOf(false)
     private var disclosure by mutableStateOf(false)
     private var problem by mutableStateOf("")
-    private var code by mutableStateOf("")
-    private var login by mutableStateOf<Job?>(null)
-    private val scope = MainScope()
+    private var keyEntry by mutableStateOf(false)
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasMic()) SessionService.send(this, SessionService.START)
@@ -77,7 +73,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); fromTile(intent) }
-    override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
     private fun fromTile(intent: Intent) {
         // The activity is exported, so this extra only goes through the normal start checks.
@@ -91,7 +86,7 @@ class MainActivity : ComponentActivity() {
         problem = ""
         if (LiveSession.state.value.phase != Phase.IDLE) return
         when {
-            !account.signedIn.value -> signIn(useCode = false)
+            !account.signedIn.value -> keyEntry = true
             PhoneControl.instance.value == null -> disclosure = true
             !Prefs.consented(this) -> consent = true
             else -> start()
@@ -107,27 +102,35 @@ class MainActivity : ComponentActivity() {
         else permissions.launch(wanted.toTypedArray())
     }
 
-    private fun browse(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-
-    private fun signIn(useCode: Boolean) {
-        if (login?.isActive == true) return
-        problem = ""
-        login = scope.launch {
-            try {
-                if (useCode) account.codeLogin { code = it } else account.browserLogin { browse(it) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                problem = e.message ?: "Sign-in failed."
-            } finally {
-                code = ""
-                login = null
-            }
-        }
-    }
-
     @Composable
     private fun Dialogs() {
+        if (keyEntry) {
+            var value by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { keyEntry = false },
+                title = { Text("OpenAI API key") },
+                text = {
+                    Column {
+                        Text(
+                            "Create a key at platform.openai.com with billing set up. Use is charged to that account. " +
+                                "The key is stored encrypted on this phone.",
+                        )
+                        OutlinedTextField(
+                            value, { value = it }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton({
+                        problem = ""
+                        try { account.save(value) } catch (e: Exception) { problem = e.message ?: "Couldn’t save the key." }
+                        keyEntry = false
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton({ keyEntry = false }) { Text("Cancel") } },
+            )
+        }
         if (disclosure) AlertDialog(
             onDismissRequest = { disclosure = false },
             title = { Text("Turn on phone control") },
@@ -172,7 +175,6 @@ class MainActivity : ComponentActivity() {
         val signedIn by account.signedIn.collectAsState()
         val phone by PhoneControl.instance.collectAsState()
         val active = state.phase != Phase.IDLE
-        val busy = login != null
 
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -180,7 +182,7 @@ class MainActivity : ComponentActivity() {
         ) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 TextButton({ screen = Screen.REPLIES }) { Text("Replies") }
-                TextButton({ screen = Screen.SETTINGS }, enabled = !active && !busy) { Text("Settings") }
+                TextButton({ screen = Screen.SETTINGS }, enabled = !active) { Text("Settings") }
             }
             Spacer(Modifier.height(32.dp))
             Orb(state.phase == Phase.LISTENING)
@@ -191,7 +193,6 @@ class MainActivity : ComponentActivity() {
                     state.phase == Phase.PAUSED -> "Paused"
                     state.note != null -> "Skydive"
                     state.phase == Phase.LISTENING -> "Listening"
-                    busy -> "Approve on OpenAI"
                     !signedIn -> "Talk to your phone"
                     phone == null -> "Set up phone control"
                     else -> "Ready to dive?"
@@ -203,15 +204,6 @@ class MainActivity : ComponentActivity() {
                 state.note?.text ?: if (active) state.message else "Use your voice to navigate apps.",
                 textAlign = TextAlign.Center,
             )
-            if (code.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                Text(code, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Button({
-                    getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("code", code))
-                    browse("https://auth.openai.com/codex/device")
-                }) { Text("Copy code and open OpenAI") }
-            }
             val message = problem.ifEmpty { if (active) "" else state.message }
             if (message.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
@@ -231,7 +223,6 @@ class MainActivity : ComponentActivity() {
                 {
                     when {
                         active -> SessionService.send(this@MainActivity, SessionService.STOP)
-                        busy -> login?.cancel()
                         else -> begin()
                     }
                 },
@@ -242,14 +233,12 @@ class MainActivity : ComponentActivity() {
                 Text(
                     when {
                         active -> "Stop session"
-                        busy -> "Cancel sign-in"
-                        !signedIn -> "Connect ChatGPT"
+                        !signedIn -> "Add API key"
                         phone == null -> "Set up phone control"
                         else -> "Start session"
                     },
                 )
             }
-            if (!signedIn && !busy) TextButton({ signIn(useCode = true) }) { Text("Sign in with a code instead") }
             if (state.phase == Phase.LISTENING) Text("Sharing screen and microphone with OpenAI", fontSize = 13.sp)
             Text("An unofficial client. Not affiliated with OpenAI.", fontSize = 12.sp, color = Color.Gray)
         }
@@ -273,10 +262,9 @@ class MainActivity : ComponentActivity() {
         val signedIn by account.signedIn.collectAsState()
         var openApps by remember { mutableStateOf(Prefs.openApps(this)) }
         var hide by remember { mutableStateOf(Prefs.hidePreviews(this)) }
-        var usage by remember { mutableStateOf<List<UsageWindow>?>(null) }
+        val tokens by LiveSession.tokens.collectAsState()
         var microphone by remember { mutableStateOf("") }
         val ui = rememberCoroutineScope()
-        LaunchedEffect(signedIn) { if (signedIn) usage = account.usage() }
 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
             TextButton({ screen = Screen.HOME }) { Text("Done") }
@@ -296,21 +284,14 @@ class MainActivity : ComponentActivity() {
             TextButton({ Prefs.set(this@MainActivity, "consent", false) }) { Text("Ask before sharing next time") }
             if (signedIn) {
                 Spacer(Modifier.height(16.dp))
-                Text("Account usage", fontWeight = FontWeight.Bold)
-                val windows = usage
-                if (windows == null) Text("Checking…")
-                else if (windows.isEmpty()) Text("Account limits unavailable.")
-                else windows.forEach {
-                    Text("${it.label}: ${(100 - it.usedPercent).toInt()}% left")
-                    LinearProgressIndicator(progress = { (it.usedPercent / 100).toFloat() }, Modifier.fillMaxWidth())
-                }
+                Text("Tokens used in the last session: $tokens")
                 Spacer(Modifier.height(24.dp))
                 TextButton({
                     account.signOut()
                     Prefs.set(this@MainActivity, "consent", false)
                     Replies.clear(this@MainActivity)
                     screen = Screen.HOME
-                }) { Text("Sign out", color = MaterialTheme.colorScheme.error) }
+                }) { Text("Remove API key", color = MaterialTheme.colorScheme.error) }
             }
             Spacer(Modifier.height(16.dp))
             Text("Tip: add the Start Skydive tile to Quick Settings.", color = Color.Gray)

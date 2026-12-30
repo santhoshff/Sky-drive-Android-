@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Skydive</string>
+    <string name="tile_label">Start Skydive</string>
+    <string name="accessibility_description">While a voice session is running, Skydive sends screenshots of your screen to OpenAI and performs the taps, swipes and typing you ask for by voice. Nothing is captured when no session is running.</string>
+</resources>
